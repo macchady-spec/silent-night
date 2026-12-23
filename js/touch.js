@@ -99,9 +99,17 @@ export function initTouch() {
   const mash = el('div', 'tmash', '<span>👆 tap anywhere</span>');     // chimney: tap anywhere = Space
   mash.addEventListener('pointerdown', (e) => { e.preventDefault(); tap('Space'); mash.classList.remove('hit'); void mash.offsetWidth; mash.classList.add('hit'); });
   const turn = el('div', 'tturn', '<div>📱↻<br>Turn your device sideways to play</div>');
-  root.append(p1.root, p2.root, extra, dpad, mash);
+  // first person: drag anywhere that isn't a button to look around
+  const lookPad = el('div', 'tlook', '<span>drag to look</span>'); let lp = null;
+  lookPad.addEventListener('pointerdown', (e) => { e.preventDefault(); lp = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { lookPad.setPointerCapture(e.pointerId); } catch {} lookPad.classList.add('used'); });
+  lookPad.addEventListener('pointermove', (e) => { if (!lp || e.pointerId !== lp.id) return; window.__look?.((e.clientX - lp.x) * 1.5, (e.clientY - lp.y) * 1.5); lp.x = e.clientX; lp.y = e.clientY; });
+  const lend = (e) => { if (lp && e.pointerId === lp.id) lp = null; };
+  lookPad.addEventListener('pointerup', lend); lookPad.addEventListener('pointercancel', lend);
+  root.append(lookPad, p1.root, p2.root, extra, dpad, mash);
   document.body.append(root, turn);
 
+  // Tap the mini-map to switch views.
+  document.getElementById('minimap').addEventListener('pointerdown', (e) => { if (on) { e.preventDefault(); tap('KeyC'); } });
   // Tap the objectives title to open or close the list.
   document.getElementById('obj').addEventListener('pointerdown', (e) => { if (on) { e.preventDefault(); e.currentTarget.classList.toggle('open'); } });
   // Tapping a gadget card on the HUD uses it.
@@ -113,12 +121,12 @@ export function initTouch() {
   const state = () => {
     const L = window.__G?.level, G = window.__G?.G;
     if (!L) return 'none';
-    if (shown('picker') || shown('screen') || shown('howtoUI') || shown('listUI') || shown('letterUI')) return 'none';
+    if (shown('picker') || shown('screen') || shown('howtoUI') || shown('listUI') || shown('letterUI') || shown('mini')) return 'none';
     if (shown('belief')) return 'belief';
     const n = L.constructor.name, vs = !!L.vs;
     if (n === 'Pack') return vs ? 'packvs' : 'pack';
     if (n === 'Chimney') return 'chimney';
-    if (n === 'House') return 'house' + (vs ? ':vs' : '') + (G.mode === 'krampus' ? ':k' : '');
+    if (n === 'House') return 'house' + (vs ? ':vs' : '') + (G.mode === 'krampus' ? ':k' : '') + (L.camMode === 'fp' ? ':fp' : '');
     if (n === 'Flight') return 'flight' + (vs ? ':vs' : '');
     if (n === 'Street') return 'street';
     return 'none';
@@ -135,6 +143,7 @@ export function initTouch() {
     if (kind === 'house' || kind === 'street') x('📜', 'KeyL');
     if (kind === 'house') { x('📷', 'KeyC'); if (!vs) { x('⏸ Freeze 50', 'KeyQ'); x('💤 Dream 30', 'KeyF'); } }
     dpad.style.display = kind === 'belief' ? '' : 'none';
+    lookPad.style.display = kind === 'house' && f.includes('fp') ? '' : 'none';
     mash.style.display = kind === 'chimney' ? '' : 'none';
   };
   // Shrink the packing screen so it fits a phone.
@@ -148,7 +157,7 @@ export function initTouch() {
   };
   // Shrink pop-up cards (list, how-to, results, gift picker) so their buttons stay on screen.
   const fitCards = () => {
-    for (const sel of ['#listUI > *', '#howtoUI > *', '#screen > .card', '#screen > .panel', '#picker .box', '#belief .box']) {
+    for (const sel of ['#listUI > *', '#howtoUI > *', '#screen > .card', '#screen > .panel', '#picker .box', '#belief .box', '.pguide .box', '#mini .mbox']) {
       const e = document.querySelector(sel); if (!e || !e.offsetParent && getComputedStyle(e).position !== 'fixed') continue;
       const sig = e.innerHTML.length + 'x' + innerWidth + 'x' + innerHeight; if (e._fit === sig) continue; e._fit = sig;
       e.style.zoom = 1; e.style.maxHeight = 'none'; const r = e.getBoundingClientRect();

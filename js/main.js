@@ -216,6 +216,11 @@ addEventListener('resize', () => {
   if (level) { level.camera.aspect = innerWidth / innerHeight; level.camera.updateProjectionMatrix(); }
 });
 
+// first-person look: click the game to steer with the mouse (Esc lets go); touch drags call __look too
+const overlayOpen = () => ['picker', 'letterUI', 'howtoUI', 'listUI', 'screen', 'mini'].some(id => { const e = document.getElementById(id); return e && !e.classList.contains('hidden'); });
+window.__look = (dx, dy) => level?.look?.(dx, dy);
+renderer.domElement.addEventListener('click', () => { if (level?.wantsPointer?.() && !document.body.classList.contains('touch') && !overlayOpen()) renderer.domElement.requestPointerLock?.(); });
+addEventListener('mousemove', (e) => { if (document.pointerLockElement === renderer.domElement) level?.look?.(e.movementX, e.movementY); });
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
@@ -225,7 +230,9 @@ renderer.setAnimationLoop(() => {
       if (G.night.clock >= SUNRISE_MIN) { endNight('sunrise'); return; }
     }
     if (!ui.listOpen) level.update(dt, keys);
-    if (level.vs && level.render) level.render(renderer); else composer.render();
+    if (level.vs && level.render) level.render(renderer);
+    else { level.beforeRender?.(); composer.render(); level.afterRender?.(renderer); }
+    if (document.pointerLockElement && (!level.wantsPointer?.() || overlayOpen())) document.exitPointerLock();
   } else renderer.clear();
 });
 

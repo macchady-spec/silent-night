@@ -5,8 +5,9 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { TEX, M, mesh, rand, present, candyCane, canvasTex, makeSanta, makeKrampus, makeDog, poseDog, makeCat, poseCat, makeKid, makeAdult } from './models.js';
 import { GIFTS } from './night.js';
 import { LAYOUTS, kidCap } from './layouts.js';
+import { setupMission } from './missions.js';
 
-const WH = 1.3, WT = 0.2;
+const WH = 1.3, WF = 2.9, WT = 0.2;   // WH = cutaway wall height (map views), WF = full height (first person)
 let CUR = null;   // the house being played (rooms + doors for path-finding)
 
 function roomAt(x, z) {
@@ -65,24 +66,27 @@ export class House {
     this.hides = []; this.creaks = []; this.squeaks = []; this.traps = []; this.goldSpots = []; this.kidBeds = []; this.letterSpots = {}; this.wander = [];
     this.flags = { cookies: 0, believers: [], seen: false, woke: false, socks: false, gifts: {}, stock: {}, stolen: {}, letters: {}, wrongGift: 0, listRight: 0, listWrong: 0, niceStolen: 0, golden: false, disarmed: 0, sprung: 0 };
     this.kids = this.fam.kids;
+    this.tasks = new Set(this.vs || !this.fam.tasks ? ['letters', 'gifts', 'stockings', 'cookies'] : this.fam.tasks);   // which classic jobs this house has
     if ((this.vs || !this.isSanta) && this.packOf('krampus')?.socks) this.flags.socks = true;
     this.buildLayout(); CUR = this;
     this.buildShell(); this.buildRooms(); this.buildLiving(); this.buildHall(); this.buildTraps(); this.buildGolden();
     this.buildPeople(); this.buildPets();
     if (this.vs) { this.pls = ['santa', 'krampus'].map(w => this.mkPlayer(w)); this.use(this.pls[0]); } else this.buildPlayer();
-    this.buildMarks(); this.setupInteractables();
+    this.buildMarks(); this.setupInteractables(); this.mission = setupMission(this);
     this.kidCheckT = rand(28, 40); this.parentTripT = rand(60, 80);
     this.camLook = new THREE.Vector3(0, 0, -0.5); this.camera.position.set(0, 11.5 + this.W * 0.75, 9 + this.W * 0.5);
-    ctx.ui.houseHUD(this.isSanta, `The ${this.fam.family}s · ${this.layoutName}`);
+    this.yaw = this.player.rotation.y; this.pitch = -0.12; this.buildMap();
+    ctx.ui.houseHUD(this.isSanta, `The ${this.fam.family}s · ${this.layoutName}`); this.setView(this.vs ? 'house' : 'fp');
     this.updateObjectives(); if (!this.vs) { this.buildGadgets(); ctx.ui.gadgets(this.kitView(), G.canes); } else ctx.ui.vsHouse(true);
     if (ctx.soot) this.makeNoise(ctx.soot * 18, this.HEARTH.x, this.HEARTH.z);
     const intro = [];
     if (this.traps.length) intro.push(`🔔 The kids set ${this.traps.length} Santa trap${this.traps.length > 1 ? 's' : ''}`);
     if (this.cat) intro.push(`🐈 Watch out for ${this.cat.name} the cat`);
-    if (this.vs && !G.vsTutorialSeen) { G.vsTutorialSeen = true; this.paused = true; ctx.ui.vsHowto(() => { this.paused = false; }); }
-    else if (this.vs) ctx.ui.toast('🎅 vs 👹 — ' + (intro.length ? intro.join(' · ') : 'Shh… everyone is asleep.'), 3.5);
-    else if (!G.tutorialSeen) { G.tutorialSeen = true; this.paused = true; ctx.ui.howto(this.isSanta, () => { this.paused = false; }); }
-    else ctx.ui.toast((this.isSanta ? 'Shh… everyone is asleep. ' : 'Krampus is in. Only the NAUGHTY ones… ') + (intro.length ? intro.join(' · ') : 'Check the list with <b>L</b>.'), 3.5);
+    const go = () => { this.paused = false; if (intro.length) ctx.ui.toast(intro.join(' · '), 3.2); };
+    const brief = () => { this.paused = true; ctx.ui.brief(this.briefing(), this.vs ? 'versus' : this.isSanta ? 'santa' : 'krampus', go); };
+    if (this.vs && !G.vsTutorialSeen) { G.vsTutorialSeen = true; this.paused = true; ctx.ui.vsHowto(brief); }
+    else if (!this.vs && !G.tutorialSeen) { G.tutorialSeen = true; this.paused = true; ctx.ui.howto(this.isSanta, brief); }
+    else brief();
   }
 
   // ---------------------------------------------------------------- floor plan
@@ -143,16 +147,20 @@ export class House {
     const cap = std(0x3a2418), outer = std(this.fam.color, { roughness: 0.8 });
     const wallMats = [side, side, cap, side, side, side];
     const segs = (a0, a1, gaps) => { const out = []; let s = a0; for (const [g0, g1] of [...gaps].sort((a, b) => a[0] - b[0])) { if (g0 > s) out.push([s, g0]); s = Math.max(s, g1); } if (a1 > s) out.push([s, a1]); return out; };
-    const wallX = (z, x0, x1, gaps = [], ext = false) => segs(x0, x1, gaps).forEach(([a, b]) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, WH, WT), ext ? [side, side, cap, side, z > 0 ? outer : side, z < 0 ? outer : side] : wallMats);
-      m.position.set((a + b) / 2, WH / 2, z); m.castShadow = m.receiveShadow = true; S.add(m);
+    this.walls = []; this.headers = [];
+    const trim = std(0xf2ece0, { roughness: 0.6 });
+    const header = (w, d, x, z) => { const h = new THREE.Mesh(new THREE.BoxGeometry(w, WF - 2.25, d), wallMats); h.position.set(x, (WF + 2.25) / 2, z); S.add(h); this.headers.push(h); };
+    const wallX = (z, x0, x1, gaps = [], ext = false) => { segs(x0, x1, gaps).forEach(([a, b]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, WF, WT), ext ? [side, side, cap, side, z > 0 ? outer : side, z < 0 ? outer : side] : wallMats);
+      m.position.set((a + b) / 2, WF / 2, z); m.castShadow = m.receiveShadow = true; S.add(m); this.walls.push(m);
+      if (!ext) for (const s2 of [-1, 1]) { const bb = mesh(new THREE.BoxGeometry(b - a, 0.14, 0.03), trim, (a + b) / 2, 0.07, z + s2 * (WT / 2 + 0.015), S); bb.castShadow = false; }
       this.addCol(a, b, z - WT / 2, z + WT / 2, { wall: true, cover: true });
-    });
-    const wallZ = (x, z0, z1, gaps = [], ext = false) => segs(z0, z1, gaps).forEach(([a, b]) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(WT, WH, b - a), ext ? [x > 0 ? outer : side, x < 0 ? outer : side, cap, side, side, side] : wallMats);
-      m.position.set(x, WH / 2, (a + b) / 2); m.castShadow = m.receiveShadow = true; S.add(m);
+    }); gaps.forEach(([g0, g1]) => header(g1 - g0, WT, (g0 + g1) / 2, z)); };
+    const wallZ = (x, z0, z1, gaps = [], ext = false) => { segs(z0, z1, gaps).forEach(([a, b]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(WT, WF, b - a), ext ? [x > 0 ? outer : side, x < 0 ? outer : side, cap, side, side, side] : wallMats);
+      m.position.set(x, WF / 2, (a + b) / 2); m.castShadow = m.receiveShadow = true; S.add(m); this.walls.push(m);
       this.addCol(x - WT / 2, x + WT / 2, a, b, { wall: true, cover: true });
-    });
+    }); gaps.forEach(([g0, g1]) => header(WT, g1 - g0, x, (g0 + g1) / 2)); };
     wallX(-7, -W - 0.1, W + 0.1, [], true); wallX(7, -W - 0.1, W + 0.1, [], true);
     wallZ(-W, -7, 7, [], true); wallZ(W, -7, 7, [], true);
     for (const s of [-1, 1]) wallX(s, -W, W, this.rooms.filter(r => r.s === s).map(r => [r.door - 0.6, r.door + 0.6]));
@@ -172,6 +180,9 @@ export class House {
     const yard = mesh(new THREE.PlaneGeometry(120, 80), new THREE.MeshStandardMaterial({ map: TEX.snow, color: 0x9fb0cc, roughness: 0.9 }), 0, -0.04, 0, S); yard.rotation.x = -Math.PI / 2; yard.castShadow = false;
     const bush = std(0xdfe8f4, { roughness: 0.9 });
     for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; const b = mesh(new THREE.SphereGeometry(rand(0.6, 1.1), 12, 10), bush, Math.cos(a) * (W + 3.5), 0, Math.sin(a) * 9.8, S); b.scale.y = 0.6; }
+    const ceil = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#d8d0c0'; g.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(90,70,50,${Math.random() * 0.06})`; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); } }, [6, 4]);
+    this.ceiling = mesh(new THREE.PlaneGeometry(2 * W + 0.4, 14.4), new THREE.MeshStandardMaterial({ map: ceil, roughness: 1, color: 0x5a5650 }), 0, WF, 0, S);
+    this.ceiling.rotation.x = Math.PI / 2; this.ceiling.castShadow = false; this.ceiling.visible = false;
     S.add(new THREE.HemisphereLight(0x5a6a9a, 0x1a1210, 0.9));
     const moon = new THREE.DirectionalLight(0x9ab0ff, 1.5); moon.position.set(-12, 16, 10); moon.target.position.set(0, 0, 0);
     moon.castShadow = true; moon.shadow.mapSize.set(2048, 2048); Object.assign(moon.shadow.camera, { left: -W - 5, right: W + 5, top: 12, bottom: -12, near: 1, far: 60 }); moon.shadow.bias = -0.0006;
@@ -513,33 +524,59 @@ export class House {
     const doS = this.vs || this.isSanta, doK = this.vs || !this.isSanta;
     if (doS) {
       owner = this.vs ? 'santa' : null;
-      this.kids.forEach(k => {
+      if (this.tasks.has('letters')) this.kids.forEach(k => {
         const L = this.letterSpots[k.name];
         I({ id: 'letter-' + k.name, x: L.x, z: L.z, r: 0.75, label: () => `Read ${k.name}'s letter`, can: () => !f.letters[k.name], act: () => {
           f.letters[k.name] = true; L.glow.visible = false; sfx.rustle(); this.paused = true; ui.letter(k, GIFTS[k.wish], () => { this.paused = false; }); this.updateObjectives();
         } });
       });
-      I({ id: 'gift', x: this.GIFT.x, z: this.GIFT.z, r: 1.2, label: () => `Leave a present for ${this.nextGiftKid().name}`, can: () => !!this.nextGiftKid(), act: () => this.giftPicker(this.nextGiftKid()) });
-      I({ id: 'cookies', x: this.COOKIES.x, z: this.COOKIES.z, r: 1.15, hold: 2.2 * hand, label: () => 'Eat the cookies & milk (hold E)', can: () => this.flags.cookies < 1, tick: (p) => this.eatTick(p) });
+      if (this.tasks.has('gifts')) I({ id: 'gift', x: this.GIFT.x, z: this.GIFT.z, r: 1.2, label: () => `Leave a present for ${this.nextGiftKid().name}`, can: () => !!this.nextGiftKid(), act: () => this.giftPicker(this.nextGiftKid()) });
+      if (this.tasks.has('cookies')) I({ id: 'cookies', x: this.COOKIES.x, z: this.COOKIES.z, r: 1.15, hold: 2.2 * hand, label: () => 'Eat the cookies & milk (hold E)', can: () => this.flags.cookies < 1, tick: (p) => this.eatTick(p) });
     }
     if (doK) {
       owner = this.vs ? 'krampus' : null;
       I({ id: 'socks', x: this.SOCKS.x, z: this.SOCKS.z, r: 1.1, label: () => 'Wrap your chains in socks (quieter)', can: () => !f.socks, act: () => { f.socks = true; this.socks.forEach(s => s.visible = false); sfx.rustle(); ui.toast('Chains muffled. Much sneakier.', 2); this.updateObjectives(); } });
-      I({ id: 'steal', x: this.GIFT.x, z: this.GIFT.z, r: 1.2, label: () => 'Raid the presents', can: () => this.pile.children.length > 0, act: () => this.stealPicker() });
-      I({ id: 'cookies', x: this.COOKIES.x, z: this.COOKIES.z, r: 2.4, hold: 1.4 * hand, label: () => 'Snatch the cookies with your tongue (hold E)', can: () => this.flags.cookies < 1, tick: (p) => this.eatTick(p) });
+      if (this.tasks.has('gifts')) I({ id: 'steal', x: this.GIFT.x, z: this.GIFT.z, r: 1.2, label: () => 'Raid the presents', can: () => this.pile.children.length > 0, act: () => this.stealPicker() });
+      if (this.tasks.has('cookies')) I({ id: 'cookies', x: this.COOKIES.x, z: this.COOKIES.z, r: 2.4, hold: 1.4 * hand, label: () => 'Snatch the cookies with your tongue (hold E)', can: () => this.flags.cookies < 1, tick: (p) => this.eatTick(p) });
     }
     owner = null;
-    this.stockings.forEach(s => {
+    if (!this.tasks.has('letters')) for (const k in this.letterSpots) this.letterSpots[k].glow.visible = false;
+    if (!this.tasks.has('cookies')) { this.cookies.forEach(c => c.visible = false); this.milk.visible = false; }
+    if (!this.tasks.has('stockings')) this.stockings.forEach(s => s.visible = false);
+    else this.stockings.forEach(s => {
       const k = s.userData.kid;
       I({ id: 'st-' + k.name, x: s.userData.ix, z: s.userData.iz, r: 0.42, label: () => this.isSanta ? `Fill ${k.name}'s stocking` : `Swap ${k.name}'s stocking treats for coal`, can: () => !f.stock[k.name], act: () => this.stockingAct(s) });
     });
     I({ id: 'escape', x: this.HEARTH.x, z: this.HEARTH.z, r: 0.55, label: () => 'Escape up the chimney', can: () => !this.hidden, act: () => this.escape() });
   }
 
+  // ---------------------------------------------------------------- missions
+  missionDone(label, pts, msg) {
+    if (this.flags.mission) return; this.flags.mission = true; if (this.vs) this.flags.missionBy = this.who;
+    this.award(label, pts); this.ctx.sfx.good(); this.ctx.ui.flash('#ffe8a0');
+    this.ctx.ui.toast(`⭐ ${msg}${this.vs ? ` (+${pts} ${this.isSanta ? 'Santa' : 'Krampus'})` : ` (+${pts})`}`, 3.4); this.updateObjectives();
+  }
+  briefing() {
+    const T = this.tasks, nice = this.kids.filter(k => k.nice), bad = this.kids.filter(k => !k.nice), jobs = [];
+    if (this.vs) jobs.push('🎅 Santa: presents + treats for the nice kids', '👹 Krampus: raid the naughty kids + coal', '🍪 Cookies and ⭐ the golden candy cane: first one there');
+    else if (this.isSanta) {
+      if (T.has('letters')) jobs.push('📜 Read the letters on the kids\' desks');
+      if (T.has('gifts') && nice.length) jobs.push(`🎁 The right present for ${nice.map(k => k.name).join(' & ')}`);
+      if (T.has('stockings')) jobs.push('🧦 Fill the stockings — treats for nice, coal for naughty');
+      if (T.has('cookies')) jobs.push('🍪 Cookies & milk');
+    } else {
+      if (T.has('gifts') && bad.length) jobs.push(`💰 Raid ${bad.map(k => k.name).join(' & ')}'s presents`);
+      if (T.has('stockings') && bad.length) jobs.push('⚫ Coal in the naughty stockings');
+      if (T.has('cookies')) jobs.push('🍪 Snatch the cookies');
+      if (!bad.length) jobs.push(`<small>Nobody naughty lives here. Leave them alone${this.mission ? ' — but there\'s still a job to do' : ''}.</small>`);
+    }
+    return { family: this.fam.family, layout: this.layoutName, jobs, mission: this.mission && { title: this.mission.title, text: this.mission.brief } };
+  }
+
   // ---------------------------------------------------------------- actions
   nextGiftKid() { return this.kids.find(k => k.nice && !this.flags.gifts[k.name]); }
   giftPicker(k) {
-    const f = this.flags, ui = this.ctx.ui, sfx = this.ctx.sfx, read = f.letters[k.name];
+    const f = this.flags, ui = this.ctx.ui, sfx = this.ctx.sfx, read = f.letters[k.name] || !this.tasks.has('letters');
     const pk = this.packOf(); let pool;
     if (pk) { pool = Object.keys(pk.gifts).map(Number).filter(i => pk.gifts[i] > 0).slice(0, 9); if (!pool.length) { sfx.bad(); return ui.toast('Your sack is empty! Nothing left to give.', 2.2); } }
     else pool = [k.wish, ...GIFTS.map((g, i) => i).filter(i => i !== k.wish).sort(() => Math.random() - 0.5).slice(0, 3)];
@@ -645,15 +682,43 @@ export class House {
       add(`Naughty kids raided ×${got}`, got * 35); add(`Coal matched the list ×${coal}`, coal * 15);
       add(`Nice kids wronged ×${f.listWrong}`, -f.listWrong * 25); add('Cookies snatched', f.cookies ? 30 : 0);
     }
+    add(`⭐ ${this.mission ? this.mission.title : 'Mission'}`, f.mission ? 60 : 0);
     add('Golden candy cane', f.golden ? 25 : 0); add(`Santa traps disarmed ×${f.disarmed}`, f.disarmed * 10);
     add('Ghost bonus (nobody woke up)', !f.woke && !f.seen ? 40 : 0);
     add('Speed bonus', Math.max(0, Math.round((180 - this.time) * 0.4)));
-    const complete = this.isSanta ? nice.every(k => f.gifts[k.name]) && this.kids.every(k => f.stock[k.name]) && !!f.cookies
-      : naughty.every(k => f.stolen[k.name] && f.stock[k.name]) && !!f.cookies;
+    const T = this.tasks, ok = (task, cond) => !T.has(task) || cond;
+    const complete = (this.isSanta ? ok('gifts', nice.every(k => f.gifts[k.name])) && ok('stockings', this.kids.every(k => f.stock[k.name]))
+      : ok('gifts', naughty.every(k => f.stolen[k.name])) && ok('stockings', naughty.every(k => f.stock[k.name]))) && ok('cookies', !!f.cookies) && (!this.mission || !!f.mission);
     const stars = Math.max(1, Math.min(3, 1 + (complete ? 1 : 0) + (!f.woke && !f.seen && f.listWrong === 0 ? 1 : 0)));
-    this.ctx.sfx.whoosh(); this.ctx.sfx.bells(); this.ctx.ui.prompt('');
-    this.exitAnim = 0;
-    setTimeout(() => this.ctx.onEscape({ earned, lines, time: this.time, stars, complete, flags: f, kids: this.kids }), 1300);
+    this.ctx.sfx.freeze(); this.ctx.sfx.bells(); this.ctx.ui.prompt(''); if (this.mini) this.mini.close();
+    this.startExit();
+    setTimeout(() => this.ctx.onEscape({ earned, lines, time: this.time, stars, complete, flags: f, kids: this.kids }), 2700);
+  }
+  // up the chimney by magic: time slows, sparkles swirl, and you spin up the flue
+  startExit() {
+    this.exitAnim = 0; const K = !this.isSanta;
+    document.body.classList.remove('fp'); document.body.classList.add('magic'); document.body.classList.toggle('krampus', K);
+    this.player.visible = true; this.marker.visible = false; if (this.hidden) this.unhide(); this.player.visible = true;
+    const N = 260, geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    this.exitParts = Array.from({ length: N }, () => ({ a: Math.random() * 6.28, r: 0.3 + Math.random() * 0.9, y: Math.random() * 3, s: 0.5 + Math.random() * 1.5 }));
+    this.exitSpark = new THREE.Points(geo, new THREE.PointsMaterial({ map: TEX.glow, size: 0.2, color: K ? 0x60ff9a : 0xffd890, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.exitSpark.frustumCulled = false; this.scene.add(this.exitSpark);
+    this.exitLight = new THREE.PointLight(K ? 0x50ff90 : 0xffd080, 0, 7, 1.4); this.scene.add(this.exitLight);
+    this.exitFrom = this.player.position.clone(); this.exitYaw = this.camMode === 'fp' ? this.yaw + Math.PI : Math.atan2(this.camera.position.x - this.exitFrom.x, this.camera.position.z - this.exitFrom.z);
+    if (this.camMode === 'fp') this.camera.fov = 62, this.camera.updateProjectionMatrix();
+    setTimeout(() => this.ctx.sfx.whoosh(), 900); setTimeout(() => { this.ctx.ui.flash(K ? '#60ff90' : '#fff0c0'); this.ctx.sfx.bells(); }, 2100);
+  }
+  exitTick(dt) {
+    const a = this.exitAnim += dt, P = this.player.position, C = this.chimneyPt, up = THREE.MathUtils.smoothstep(a, 0.8, 2.2);
+    P.x = this.exitFrom.x + (C.x - this.exitFrom.x) * Math.min(1, a * 1.5); P.z = this.exitFrom.z + (C.z - this.exitFrom.z) * Math.min(1, a * 1.5);
+    P.y = up * 4.2; this.player.rotation.y += dt * (2 + up * 14);
+    this.player.scale.setScalar((this.pScale || 1) * (1 - up * 0.85));
+    const op = Math.min(1, a / 0.5) * (a > 2.1 ? Math.max(0, 1 - (a - 2.1) * 3) : 1);
+    this.exitSpark.material.opacity = op; this.exitLight.intensity = 9 * op; this.exitLight.position.set(P.x, P.y + 1, P.z);
+    const arr = this.exitSpark.geometry.attributes.position.array;
+    this.exitParts.forEach((q, i) => { q.a += dt * q.s * (2 + up * 6); q.y += dt * q.s * (0.3 + up * 4); if (q.y > 3.4) q.y -= 3.4;
+      const r = q.r * (1 - up * 0.5); arr[i * 3] = P.x + Math.cos(q.a) * r; arr[i * 3 + 1] = P.y * 0.6 + q.y; arr[i * 3 + 2] = P.z + Math.sin(q.a) * r; });
+    this.exitSpark.geometry.attributes.position.needsUpdate = true;
   }
   busted(n) {
     if (this.vs) return this.knockOut('busted', n);
@@ -673,8 +738,12 @@ export class House {
       else this.endBelief(false);
       return;
     }
+    if (this.mini && this.mini.owner === this.cur && !this.paused) { if (code === 'Escape' || code === 'Backspace') return this.mini.close(); return this.mini.key(code); }
     if (this.paused || this.finished) return;
-    if (code === 'KeyC') { this.camMode = this.camMode === 'house' ? 'close' : 'house'; ui.toast(this.camMode === 'house' ? 'Camera: whole house' : 'Camera: close-up', 1); return; }
+    if (code === 'KeyC') {
+      const order = this.vs ? ['house', 'close'] : ['fp', 'house', 'close'], next = order[(order.indexOf(this.camMode) + 1) % order.length];
+      this.setView(next); ui.toast({ fp: 'View: first person', house: 'View: whole house', close: 'View: close-up' }[next], 1); return;
+    }
     if (this.hidden) { if (['KeyE', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) this.unhide(); return; }
     if (code === 'KeyE' && this.near && !this.near.hold) this.near.act();
     if (code === 'Digit1' || code === 'Numpad1') return this.useGadget('camo');
@@ -833,7 +902,7 @@ export class House {
 
   // ---------------------------------------------------------------- update
   update(dt, keys) {
-    const ui = this.ctx.ui; this.t += dt;
+    const ui = this.ctx.ui; this.t += dt * (this.exitAnim !== undefined ? 0.2 : 1);   // time slows while the magic happens
     this.flames.forEach((f, i) => { f.scale.y = 0.8 + Math.sin(this.t * 14 + i * 2) * 0.2 + Math.random() * 0.1; });
     this.fireLight.intensity = 26 + Math.sin(this.t * 13) * 5 + Math.random() * 4;
     this.giftGlow.material.opacity = 0.15 + Math.sin(this.t * 3) * 0.1;
@@ -848,7 +917,8 @@ export class House {
     this.squeaks.forEach(q => { q.cool -= dt; if (q.cool <= 0) q.g.scale.y = 1; });
     if (this.golden) { this.golden.g.rotation.y += dt * 2; this.golden.sp.material.opacity = 0.6 + Math.sin(this.t * 5) * 0.4; }
     this.traps.forEach(t => { t.sign.visible = t.armed && (this.up.spyglass || nearP(t.x, t.z) < 3.2); });
-    if (this.exitAnim !== undefined) { this.exitAnim += dt; P.y += dt * 4; P.x += (this.chimneyPt.x - P.x) * dt * 4; P.z += (this.chimneyPt.z - P.z) * dt * 4; return; }
+    if (this.exitAnim !== undefined) { this.exitTick(dt); return; }
+    if ((this.belief || this.finished) && this.mini) this.mini.close();
     if (this.belief) { this.belief.t -= dt; ui.beliefTimer(this.belief.t / 3.2); if (this.belief.t <= 0) { if (this.vs) this.as(this.belief.p, () => this.endBelief(false)); else this.endBelief(false); } return; }
     if (this.paused || this.finished) return;
     this.time += dt;
@@ -864,6 +934,7 @@ export class House {
     this.updateGadgets(dt, frozen);
     this.updateInteract(dt, keys);
     }
+    this.mission?.update?.(dt);
     if (!frozen) {
       this.schedule(dt);
       for (const n of this.npcs) { this.updateNPC(n, dt); if (this.finished || this.belief) break; }
@@ -1015,7 +1086,75 @@ export class House {
     poseCat(C.root, C.state === 'walk' ? 'walk' : C.state === 'chase' ? (C.path.length ? 'chase' : 'sit') : C.state === 'meow' ? 'meow' : C.state === 'nap' ? 'nap' : 'sit', this.t);
   }
 
+  // ---------------------------------------------------------------- first person
+  setView(mode) {
+    this.camMode = mode; const fp = mode === 'fp', s = fp ? 1 : WH / WF;
+    for (const m of this.walls) { m.scale.y = s; m.position.y = WF * s / 2; }
+    for (const h of this.headers) h.visible = fp;
+    this.camera.fov = fp ? 72 : 45; this.camera.near = fp ? 0.05 : 0.1; this.camera.updateProjectionMatrix();
+    if (!fp) this.camera.rotation.set(0, 0, 0, 'XYZ');
+    document.body.classList.toggle('fp', fp);
+  }
+  wantsPointer() { return this.camMode === 'fp' && !this.paused && !this.finished && !this.mini; }
+  look(dx, dy) {
+    if (this.camMode !== 'fp' || this.paused || this.finished) return;
+    this.yaw -= dx * 0.0032; this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0028, -1.1, 0.85);
+  }
+  buildMap() {
+    const W = this.W;
+    this.mapCam = new THREE.OrthographicCamera(-W - 1, W + 1, 8, -8, 1, 80); this.mapCam.position.set(0, 40, 0); this.mapCam.up.set(0, 0, -1); this.mapCam.lookAt(0, 0, 0);
+    const g = new THREE.Group(); g.visible = false; this.scene.add(g); this.mapArrow = g;
+    const wedge = mesh(new THREE.CircleGeometry(3.2, 16, Math.PI / 2 - 0.6, 1.2), new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.22, depthWrite: false }), 0, 3.4, 0, g); wedge.rotation.x = -Math.PI / 2; wedge.castShadow = false;
+    const tri = new THREE.Shape(); tri.moveTo(0, 0.75); tri.lineTo(0.45, -0.45); tri.lineTo(0, -0.2); tri.lineTo(-0.45, -0.45); tri.closePath();
+    const ar = mesh(new THREE.ShapeGeometry(tri), new THREE.MeshBasicMaterial({ color: this.isSanta ? 0xffd060 : 0x80ffb0 }), 0, 3.5, 0, g); ar.rotation.x = -Math.PI / 2; ar.castShadow = false;
+    this.mapEl = document.getElementById('minimap'); this.peekEl = document.getElementById('peek');
+  }
+  // labels and icons are drawn through walls in the map views; in first person they hide behind walls
+  labelSprites() {
+    if (!this._spr || (this._sprT = (this._sprT || 0) + 1) % 60 === 0) { this._spr = []; this.scene.traverse(o => { if (o.isSprite && o.renderOrder >= 10) this._spr.push(o); }); }
+    return this._spr;
+  }
+  beforeRender() {
+    if (this.camMode !== 'fp' || this.exitAnim !== undefined) return;
+    this._pv = this.player.visible; this.player.visible = false; this.marker.visible = false; this.ceiling.visible = true;
+    if (this.sackProp) { this._sv = this.sackProp.visible; this.sackProp.visible = false; }
+    for (const s of this.labelSprites()) s.material.depthTest = true;
+  }
+  afterRender(renderer) {
+    if (this.camMode !== 'fp' || this.exitAnim !== undefined) return;
+    this.ceiling.visible = false; this.player.visible = this._pv; this.marker.visible = !this.hidden;
+    if (this.sackProp) this.sackProp.visible = this._sv;
+    for (const s of this.labelSprites()) s.material.depthTest = false;
+    const r = this.mapEl && this.mapEl.getBoundingClientRect(); if (!r || r.width < 20) return;
+    const asp = r.width / r.height, hw = this.W + 0.8, hh = 7.6, C = this.mapCam;
+    if (hw / hh > asp) { C.left = -hw; C.right = hw; C.top = hw / asp; C.bottom = -hw / asp; } else { C.top = hh; C.bottom = -hh; C.left = -hh * asp; C.right = hh * asp; }
+    C.updateProjectionMatrix();
+    const P = this.player.position; this.mapArrow.position.set(P.x, 0, P.z); this.mapArrow.rotation.y = this.yaw; this.mapArrow.visible = true;
+    this.hideMarks.forEach(m => { m._v = m.lab.visible; m.lab.visible = false; });
+    const prev = renderer.getClearColor(new THREE.Color()), pa = renderer.getClearAlpha(), au = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setScissorTest(true); renderer.setScissor(r.left, innerHeight - r.bottom, r.width, r.height); renderer.setViewport(r.left, innerHeight - r.bottom, r.width, r.height);
+    renderer.setClearColor(0x05070c, 1); renderer.clear(); renderer.render(this.scene, C);
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth, innerHeight); renderer.setClearColor(prev, pa); renderer.shadowMap.autoUpdate = au;
+    this.mapArrow.visible = false; this.hideMarks.forEach(m => { m.lab.visible = m._v; });
+  }
+
   updateCamera(dt) {
+    if (this.camMode === 'fp' && this.exitAnim === undefined) {
+      const P = this.player.position, h = this.hidden, moving = !h && this.player.userData.rig.legs[0].rotation.x !== 0;
+      const eye = h ? (h.pose === 'crouch' ? 0.78 : 1.45) : 1.66, bob = moving ? Math.sin((this.walkT || 0) * 2) * 0.035 : 0;
+      this.camera.position.set(P.x, eye + bob, P.z);
+      this.camera.rotation.set(this.pitch, this.yaw + Math.PI, this.stunT > 0 ? Math.sin(this.t * 40) * 0.05 : 0, 'YXZ');
+      if (this.peekEl) this.peekEl.className = h ? h.pose : this.camo > 0 ? 'camo' : '';
+      return;
+    }
+    if (this.peekEl && this.peekEl.className) this.peekEl.className = '';
+    if (this.exitAnim !== undefined && !this.vs) {
+      const P = this.player.position, A = this.exitYaw + this.exitAnim * 0.35, R = 2.6 + this.exitAnim * 0.3;
+      const want = new THREE.Vector3(P.x + Math.sin(A) * R, 1.5 + this.exitAnim * 0.9, P.z + Math.cos(A) * R);
+      if (this.camMode === 'fp' && this.exitAnim < dt * 1.5) this.camera.position.copy(want); else this.camera.position.lerp(want, Math.min(1, dt * 5));
+      this.camera.lookAt(P.x, P.y + 1.1, P.z); return;
+    }
     const p = this.vs ? this.mid() : this.player.position; let want, look;
     if (this.camMode === 'house') { const W = this.W; want = new THREE.Vector3(p.x * 0.3 + 0.6, 11.5 + W * 0.75, 9 + W * 0.5 + p.z * 0.1); look = new THREE.Vector3(p.x * 0.3 + 0.6, 0, -0.3 + p.z * 0.1); }
     else { want = new THREE.Vector3(p.x, 7.5, p.z + 6.8); look = new THREE.Vector3(p.x, 0.7, p.z - 0.4); }
@@ -1028,9 +1167,16 @@ export class House {
     const ui = this.ctx.ui, sfx = this.ctx.sfx;
     if (this.stunT > 0) { this.stunT -= dt; return; }
     if (this.hidden) { this.noise = Math.max(0, this.noise - 40 * dt); return; }
-    const ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    const iz = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
-    const run = keys.ShiftLeft || keys.ShiftRight;
+    if (this.mini && this.mini.owner === this.cur) { this.player.userData.rig.legs.forEach(l => l.rotation.x = 0); return; }
+    let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    let iz = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
+    const run = keys.ShiftLeft || keys.ShiftRight, fp = this.camMode === 'fp' && !this.vs;
+    if (fp) {
+      const fwd = -iz, locked = !!document.pointerLockElement, side = locked ? ix : 0;
+      if (!locked) this.yaw -= ix * 2.2 * dt;
+      const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+      ix = sy * fwd - cy * side; iz = cy * fwd + sy * side;
+    }
     const len = Math.hypot(ix, iz), P = this.player.position, rig = this.player.userData.rig;
     if (len > 0) {
       if (this.camo > 0) this.endCamo('You moved — camouflage off');
@@ -1038,8 +1184,8 @@ export class House {
       const nx = P.x + ix / len * sp * dt, nz = P.z + iz / len * sp * dt, r = 0.36;
       if (!this.blocked(nx, P.z, r)) P.x = THREE.MathUtils.clamp(nx, -this.W + 0.4, this.W - 0.4);
       if (!this.blocked(P.x, nz, r)) P.z = THREE.MathUtils.clamp(nz, -6.6, 6.6);
-      const target = Math.atan2(ix, iz); let d = target - this.player.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.player.rotation.y += d * Math.min(1, dt * 12);
+      if (fp) this.player.rotation.y = this.yaw;
+      else { const target = Math.atan2(ix, iz); let d = target - this.player.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); this.player.rotation.y += d * Math.min(1, dt * 12); }
       this.walkT = (this.walkT || 0) + dt * (run ? 13 : 8);
       const s = Math.sin(this.walkT) * (run ? 0.7 : 0.45);
       rig.legs[0].rotation.x = s; rig.legs[1].rotation.x = -s; rig.arms[0].rotation.x = -s * 0.6; rig.arms[1].rotation.x = s * 0.6;
@@ -1067,19 +1213,23 @@ export class House {
         ui.toast('⭐ GOLDEN CANDY CANE! (+25 when you escape)', 2.4); this.award('Golden candy cane', 25); this.updateObjectives();
       }
     } else {
-      rig.legs.forEach(l => l.rotation.x *= 0.8); rig.arms.forEach(a => a.rotation.x *= 0.8); P.y = 0;
+      if (fp) this.player.rotation.y = this.yaw;
+      rig.legs.forEach(l => { l.rotation.x *= 0.8; if (Math.abs(l.rotation.x) < 0.01) l.rotation.x = 0; }); rig.arms.forEach(a => a.rotation.x *= 0.8); P.y = 0;
     }
   }
   blocked(x, z, r) { return this.colliders.some(c => x + r > c.x0 && x - r < c.x1 && z + r > c.z0 && z - r < c.z1); }
 
   updateInteract(dt, keys) {
     const P = this.player.position; let best = null, bd = 1e9;
+    if (this.mini && this.mini.owner === this.cur) { this.near = null; this._prompt(''); return; }
     if (this.hidden) { this.near = null; this._prompt(`Hidden ${this.hidden.name} — press <b>${this.keyAct}</b> or move to come out`); return; }
     for (const it of this.inter) {
       if (this.vs && it.who && it.who !== this.who) continue;
       if (!it.can()) continue;
-      const d = Math.hypot(P.x - it.x, P.z - it.z) + (it.id.startsWith('hide') ? 0.3 : 0);
-      if (d < it.r + (it.id.startsWith('hide') ? 0.3 : 0) && d < bd) { bd = d; best = it; }
+      const raw = Math.hypot(P.x - it.x, P.z - it.z), d = raw + (it.id.startsWith('hide') ? 0.3 : 0);
+      let score = d;
+      if (this.camMode === 'fp' && !this.vs && raw > 0.05) { const dot = (Math.sin(this.yaw) * (it.x - P.x) + Math.cos(this.yaw) * (it.z - P.z)) / raw; score += (1 - dot) * 0.9; }
+      if (d < it.r + (it.id.startsWith('hide') ? 0.3 : 0) && score < bd) { bd = score; best = it; }
     }
     this.near = best;
     if (best && best.hold) {
@@ -1090,7 +1240,9 @@ export class House {
 
   updateObjectives() {
     const f = this.flags, nice = this.kids.filter(k => k.nice), naughty = this.kids.filter(k => !k.nice), list = [];
+    const ml = this.mission ? this.mission.lines().map(([d, t]) => [d || f.mission, `⭐ ${t}`]) : [];
     if (this.vs) {
+      if (ml.length) list.push(...ml.map(([d, t], i) => [d, i === 0 ? `${t} <small>+60 to whoever finishes it${f.missionBy ? ` · ${f.missionBy === 'santa' ? '🎅' : '👹'} did!` : ''}</small>` : t]));
       list.push([nice.every(k => f.gifts[k.name]), `🎅 Presents for nice kids (${nice.filter(k => f.gifts[k.name]).length}/${nice.length}) <small>+40 each</small>`]);
       list.push([nice.every(k => f.stock[k.name]), `🎅 Treats in nice stockings <small>+15</small>`]);
       list.push([naughty.every(k => f.stolen[k.name]), `👹 Raid naughty kids' presents (${naughty.filter(k => f.stolen[k.name]).length}/${naughty.length}) <small>+35</small>`]);
@@ -1101,16 +1253,17 @@ export class House {
       list.push([false, '<small>Caught by a grown-up: −50 and you\'re out · Escape up the chimney: +20</small>']);
       return this.ctx.ui.objectives(list);
     }
+    list.push(...ml); const T = this.tasks;
     if (this.isSanta) {
-      nice.forEach(k => list.push([f.gifts[k.name], `Present for ${k.name} <small>(${f.letters[k.name] ? GIFTS[k.wish].what : 'letter on their desk'})</small>`]));
-      this.kids.forEach(k => list.push([!!f.stock[k.name], `${k.name}'s stocking <small>(treats or coal?)</small>`]));
-      list.push([f.cookies === 1, 'Cookies & milk']);
-      if (naughty.length) list.push([false, `<small>No presents for the naughty list (${naughty.map(k => k.name).join(', ')})</small>`]);
+      if (T.has('gifts')) nice.forEach(k => list.push([f.gifts[k.name], `Present for ${k.name} <small>(${f.letters[k.name] || !T.has('letters') ? GIFTS[k.wish].what : 'letter on their desk'})</small>`]));
+      if (T.has('stockings')) this.kids.forEach(k => list.push([!!f.stock[k.name], `${k.name}'s stocking <small>(treats or coal?)</small>`]));
+      if (T.has('cookies')) list.push([f.cookies === 1, 'Cookies & milk']);
+      if (T.has('gifts') && naughty.length) list.push([false, `<small>No presents for the naughty list (${naughty.map(k => k.name).join(', ')})</small>`]);
     } else {
       list.push([f.socks, 'Muffle your chains <small>(laundry basket)</small>']);
-      list.push([naughty.every(k => f.stolen[k.name]), `Raid the NAUGHTY kids' presents (${naughty.filter(k => f.stolen[k.name]).length}/${naughty.length})`]);
-      list.push([naughty.every(k => f.stock[k.name]), `Coal in NAUGHTY stockings (${naughty.filter(k => f.stock[k.name]).length}/${naughty.length})`]);
-      list.push([f.cookies === 1, 'Snatch the cookies']);
+      if (T.has('gifts') && naughty.length) list.push([naughty.every(k => f.stolen[k.name]), `Raid the NAUGHTY kids' presents (${naughty.filter(k => f.stolen[k.name]).length}/${naughty.length})`]);
+      if (T.has('stockings') && naughty.length) list.push([naughty.every(k => f.stock[k.name]), `Coal in NAUGHTY stockings (${naughty.filter(k => f.stock[k.name]).length}/${naughty.length})`]);
+      if (T.has('cookies')) list.push([f.cookies === 1, 'Snatch the cookies']);
       if (nice.length) list.push([false, `<small>Leave the nice ones alone: ${nice.map(k => k.name).join(', ')}</small>`]);
     }
     if (this.traps.length) list.push([this.traps.every(t => !t.armed), `<small>Santa traps: ${this.traps.filter(t => !t.armed).length}/${this.traps.length} dealt with</small>`]);

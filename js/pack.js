@@ -53,6 +53,8 @@ export class Pack {
     this.buildScene();
     ctx.ui.hideAll();
     const el = this.el = document.getElementById('packUI'); el.classList.remove('hidden'); el.className = this.vs ? 'two' : 'one';
+    this.guide = !G.packGuideSeen; G.packGuideSeen = true;
+    const kids = STREETS.flatMap(st => st.houses.flatMap(h => h.kids)); this.want = {}; kids.filter(k => k.nice).forEach(k => { this.want[k.wish] = (this.want[k.wish] || 0) + 1; });
     el.onclick = (e) => this.click(e); el.oncontextmenu = (e) => { const c = e.target.closest('.pc'); if (!c) return; e.preventDefault(); const p = this.byWho(c.dataset.p); p.rot = (p.rot + 1) % 4; this.draw(); };
     el.onmousemove = (e) => { const c = e.target.closest('.pc'); if (!c) return; const p = this.byWho(c.dataset.p), x = +c.dataset.x, y = +c.dataset.y; if (p.cx !== x || p.cy !== y) { p.cx = x; p.cy = y; this.draw(); } };
     this.draw();
@@ -104,6 +106,7 @@ export class Pack {
   flashMsg(p, msg) { p.msg = msg; p.msgT = 1.6; this.draw(); }
   onKey(code) {
     if (this.finished) return;
+    if (this.guide) { if (['KeyE', 'Enter', 'Space', 'KeyF'].includes(code)) { this.guide = false; this.draw(); } return; }
     for (const p of this.P) {
       const maps = this.vs ? [KEYS[p.who]] : [KEYS.santa, KEYS.krampus];
       for (const K of maps) {
@@ -118,6 +121,7 @@ export class Pack {
   }
   click(e) {
     const t = e.target; if (this.finished) return;
+    if (this.guide) { if (t.closest('.pgo')) { this.guide = false; this.draw(); } return; }
     const d = t.closest('.pdone'); if (d) return this.markDone(this.byWho(d.dataset.p));
     const si = t.closest('.si'); if (si) { const p = this.byWho(si.dataset.p); if (p.done) return; p.sel = +si.dataset.i; p.rot = 0; return this.draw(); }
     const c = t.closest('.pc'); if (c) { const p = this.byWho(c.dataset.p); p.cx = +c.dataset.x; p.cy = +c.dataset.y; this.act(p); }
@@ -168,7 +172,8 @@ export class Pack {
   }
   panel(p) {
     const shape = this.shapeOf(p), ok = p.left[p.sel] > 0 && this.fits(p, shape, p.cx, p.cy), ghost = new Set(shape.map(([x, y]) => `${p.cx + x},${p.cy + y}`));
-    const st = this.summary(p), heavy = st.weight > 0.7, keys = this.vs ? (p.who === 'santa' ? '<b>WASD</b> move · <b>E</b> place / pick up · <b>R</b> rotate · <b>Q</b> next item · <b>F</b> done' : '<b>Arrows</b> move · <b>Enter</b> place / pick up · <b>R-Shift</b> rotate · <b>/</b> next item · <b>Backspace</b> done')
+    const touch = document.body.classList.contains('touch');
+    const st = this.summary(p), heavy = st.weight > 0.7, keys = touch ? 'Tap an item on the shelf · tap the sack to drop it in · <b>⟳</b> turns it · tap a packed item to take it back out' : this.vs ? (p.who === 'santa' ? '<b>WASD</b> move · <b>E</b> place / pick up · <b>R</b> rotate · <b>Q</b> next item · <b>F</b> done' : '<b>Arrows</b> move · <b>Enter</b> place / pick up · <b>R-Shift</b> rotate · <b>/</b> next item · <b>Backspace</b> done')
       : '<b>WASD/Arrows</b> move · <b>E</b> place / pick up · <b>R</b> rotate · <b>Q</b> next · <b>F</b> done · or use the mouse (right-click rotates)';
     let cells = '';
     for (let y = 0; y < p.H; y++) for (let x = 0; x < p.W; x++) {
@@ -176,7 +181,8 @@ export class Pack {
       const first = pc && pc.cells[0][0] === x && pc.cells[0][1] === y, g = ghost.has(`${x},${y}`) && !p.done;
       cells += `<div class="pc ${g ? (ok ? 'gok' : 'gbad') : ''} ${p.cx === x && p.cy === y && !p.done ? 'cur' : ''}" data-p="${p.who}" data-x="${x}" data-y="${y}" style="${it ? `background:${it.col}` : ''}">${first ? it.icon : ''}</div>`;
     }
-    const shelf = p.items.map((it, i) => `<div class="si ${i === p.sel ? 'sel' : ''} ${p.left[i] ? '' : 'none'}" data-p="${p.who}" data-i="${i}">${this.mini(it.shape, it.col)}<span>${it.icon} ${it.name}<small>${p.left[i]} left · ${it.info}</small></span></div>`).join('');
+    const tag = (it) => it.gift === undefined ? '' : this.want[it.gift] ? `<em class="wt">📜 ${this.want[it.gift]} on letters</em>` : '<em class="nw">nobody asked</em>';
+    const shelf = p.items.map((it, i) => `<div class="si ${i === p.sel ? 'sel' : ''} ${p.left[i] ? '' : 'none'} ${it.gift !== undefined && !this.want[it.gift] ? 'nowant' : ''}" data-p="${p.who}" data-i="${i}">${this.mini(it.shape, it.col)}<span>${it.icon} ${it.name}${tag(it)}<small>${p.left[i]} left · ${it.info}</small></span></div>`).join('');
     return `<div class="pk ${p.who} ${p.done ? 'isdone' : ''}">
       <h3>${p.who === 'santa' ? "🎅 Pack Santa's sleigh" : "👹 Load Krampus's sled"}</h3>
       <div class="pkeys">${keys}</div>
@@ -186,14 +192,22 @@ export class Pack {
       <button class="btn plain pdone" data-p="${p.who}">${p.done ? '✔ Ready! (press again to keep packing)' : `Done packing (${this.vs ? (p.who === 'santa' ? 'F' : 'Backspace') : 'F'})`}</button></div>`;
   }
   draw() {
-    this.el.innerHTML = `<div class="ptimer">⏱ <b id="packT">${Math.ceil(this.time)}</b> s until take-off · <small>Whatever you pack is all you have tonight.</small></div><div class="pcols">${this.P.map(p => this.panel(p)).join('')}</div>`;
+    const touch = document.body.classList.contains('touch'), S = this.who.includes('santa'), Kr = this.who.includes('krampus');
+    const guide = !this.guide ? '' : `<div class="pguide"><div class="panel box"><h2>📦 How to pack</h2>
+      ${S ? '<div class="hrow"><span class="ic">📜</span><div><b>Only pack what the kids asked for.</b> The <b>Letters</b> list under the sack says which presents the nice kids want and how many. Shelf items marked <em class="wt">📜 on letters</em> are wanted; <em class="nw">nobody asked</em> is dead weight.</div></div>' : ''}
+      ${Kr ? '<div class="hrow"><span class="ic">💰</span><div><b>Krampus packs for the naughty list:</b> a loot sack for every raid and a lump of coal for every naughty stocking. The list under the sled counts them for you.</div></div>' : ''}
+      <div class="hrow"><span class="ic">⟳</span><div><b>Turn pieces to make them fit:</b> ${touch ? 'tap the <b>⟳</b> button' : 'press <b>R</b> or right-click'}. Green outline = it fits, red = it doesn't.</div></div>
+      <div class="hrow"><span class="ic">✋</span><div>${touch ? 'Tap an item on the shelf, then tap the sack where it goes. Tap a packed item to take it back out.' : 'Pick an item on the shelf (click it, or <b>Q</b> for the next one), then click the sack — or move with WASD and press <b>E</b>. Click a packed item to take it back out.'}</div></div>
+      <div class="hrow"><span class="ic">⚖️</span><div>Spare room? Gadgets and candy canes help later. But a <b>heavy</b> load flies slower. You have 90 seconds.</div></div>
+      <button class="btn santa pgo">${touch ? 'Start packing' : 'Start packing (E)'}</button></div></div>`;
+    this.el.innerHTML = `<div class="ptimer">⏱ <b id="packT">${Math.ceil(this.time)}</b> s until take-off · <small>Whatever you pack is all you have tonight.</small></div><div class="pcols">${this.P.map(p => this.panel(p)).join('')}</div>${guide}`;
   }
 
   update(dt) {
     this.t += dt; this.snow.material.uniforms.uTime.value = this.t;
     this.rides.forEach(r => r.update(this.t, 0.3));
     this.camera.position.set(Math.sin(this.t * 0.1) * 4, 7, 16); this.camera.lookAt(0, 2, 0);
-    if (this.finished) return;
+    if (this.finished || this.guide) return;
     this.time -= dt;
     let redraw = false;
     for (const p of this.P) if (p.msgT > 0) { p.msgT -= dt; if (p.msgT <= 0) redraw = true; }
