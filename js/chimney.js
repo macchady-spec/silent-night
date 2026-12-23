@@ -20,7 +20,8 @@ export class Chimney {
     this.camera.position.set(0, 0, 0); this.camera.lookAt(0, -10, 0.01);
     this.ring = { r: 1, speed: 1.1 };
     this.horns = 0; this.hornT = 7;
-    ctx.ui.chimney(true, this.mode === 'santa' ? 'Tap <b>SPACE</b> when the ring hits the green zone — 3 drops' : 'Horns stuck! Mash <b>SPACE</b> to wiggle free!');
+    const t = document.body.classList.contains('touch'), key = t ? 'the screen' : '<b>SPACE</b>';
+    ctx.ui.chimney(true, this.mode === 'santa' ? `Tap ${key} when the ring hits the green zone — 3 drops` : `Horns stuck! ${t ? 'Tap the screen fast' : 'Mash <b>SPACE</b>'} to wiggle free!`);
     this.onKey = (code) => {
       if (code !== 'Space' || this.finished) return;
       if (this.mode === 'santa') {

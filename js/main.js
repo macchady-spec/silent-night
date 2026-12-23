@@ -12,6 +12,7 @@ import { Pack } from './pack.js';
 import { UI } from './ui.js';
 import { Sfx } from './audio.js';
 import { STREETS, LEGS, newNight, fmtClock, CLOCK_RATE, SUNRISE_MIN, HOUSE_ENTRY_MIN, BUSTED_PENALTY_MIN, SLED_TRAVEL_MIN } from './night.js';
+import { initTouch } from './touch.js';
 
 buildTextures(); buildMaterials();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -42,7 +43,7 @@ function menu() {
   ui.screen(`<div class="menuWrap">
     <button class="btn santa" id="bSanta">Deliver — play Santa</button>
     <button class="btn krampus" id="bKrampus">Raid — play Krampus</button>
-    <button class="btn versus" id="bVs">Head-to-head — 2 players, 1 keyboard</button>
+    <button class="btn versus" id="bVs">Head-to-head — 2 players, 1 screen</button>
     <p>One night. Two towns, eight houses, one sunrise. Check the Naughty or Nice list, pick your houses, and don't get caught.</p></div>`);
   btn('bSanta', () => start('santa')); btn('bKrampus', () => start('krampus')); btn('bVs', () => start('versus'));
 }
@@ -230,6 +231,7 @@ renderer.setAnimationLoop(() => {
 
 // debug: ?go=house|krampus|street|flight|chimney&h=0..3&s=0..1
 const q = new URLSearchParams(location.search), go = q.get('go'), si = +(q.get('s') || 0), hi = +(q.get('h') || 0);
+initTouch();
 window.__G = { G, get level() { return level; }, start, house, street, flight, race, packing, endNight, renderer, composer, STREETS };
 if (go) { sfx.init(); G.tutorialSeen = q.get('tut') !== '1'; }
 if (go === 'house') { G.mode = 'santa'; G.canes = 120; house(si, hi, 0); }

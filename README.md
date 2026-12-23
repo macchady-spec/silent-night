@@ -1,6 +1,15 @@
 # Silent Night — prototype v2
 
-Play online: https://macchady-spec.github.io/silent-night/ (computer with a keyboard)
+Play online: https://macchady-spec.github.io/silent-night/ (computer, iPad or phone held sideways)
+
+## Touch controls (phones and iPads)
+They switch on by themselves on a touch screen (or add `?touch` to the link).
+- **House:** thumb stick moves (push it all the way to run) · **ACT** (hold for cookies and traps) · **RUN** · tap a gadget card to use it · 🦴/🌭 treat · top row: 📜 list, 📷 camera, ⏸ Freeze, 💤 Dream Dust · tap the objectives title to open it.
+- **Flight:** stick steers and climbs · hold **BOOST** · **LAND**.
+- **Street:** ◀ ▶ pick a house, then tap the card's buttons.
+- **Chimney:** tap anywhere. **Belief Moment:** arrow buttons.
+- **Packing:** tap the shelf to choose, tap the grid to place (tap a piece to pick it up), ⟳ rotates.
+- **Head-to-head on one iPad:** Santa uses the left stick and buttons, Krampus the right.
 
 Run locally: `python3 serve.py` → http://127.0.0.1:8820
 

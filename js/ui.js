@@ -17,6 +17,7 @@ export class UI {
   }
   prompt(html, prog = 0) {
     const p = $('prompt');
+    if (html && document.body.classList.contains('touch')) html = html.replace(/Press <b>E<\/b> to land/g, 'Tap <b>LAND</b>').replace(/<b>(E|Enter)<\/b> to land/g, '<b>LAND</b>').replace(/<b>(E|Enter)<\/b>/g, '<b>ACT</b>').replace(/press <b>ACT<\/b> or move/g, 'tap ACT or move').replace(/hold (E|Enter)\b/g, 'hold ACT');
     if (!html) { p.classList.add('hidden'); return; }
     p.classList.remove('hidden'); if (p._h !== html) { p.querySelector('.txt').innerHTML = html; p._h = html; }
     p.querySelector('.bar').style.width = (prog * 100) + '%';
@@ -84,6 +85,7 @@ export class UI {
       <div class="meta">${LAYOUTS[h.layout || 0].name} · ${h.parents.join(' & ')} · ${h.kids.length} kid${h.kids.length > 1 ? 's' : ''} · ${h.dog ? `🐕 <b>${h.dog.name}</b>` : 'no dog'}${h.cat ? ` · 🐈 <b>${h.cat.name}</b>` : ''}${h.kids.some(k => !k.nice) ? ' · 🔔 expect Santa traps' : ''}</div>${kids}${status}
       <div class="btns"><button class="btn ${isSanta ? 'santa' : 'krampus'}" id="sEnter" ${state ? 'disabled' : ''}>E · Down the chimney</button>
       <button class="btn plain" id="sShop">U · Elf Workshop</button><button class="btn plain" id="sLeave">T · ${nextLabel}</button></div></div>`;
+    if (document.body.classList.contains('touch')) $('streetUI').querySelectorAll('.btn').forEach(b => b.textContent = b.textContent.replace(/^[A-Z] · /, ''));
   }
 
   shop(G, cb) {
