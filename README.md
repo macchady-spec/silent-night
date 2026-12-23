@@ -1,6 +1,8 @@
 # Silent Night — prototype v2
 
-Run: `python3 serve.py` → http://127.0.0.1:8820
+Play online: https://macchady-spec.github.io/silent-night/ (computer with a keyboard)
+
+Run locally: `python3 serve.py` → http://127.0.0.1:8820
 
 ## The night
 1:00 a.m. to sunrise at 6:30. Two towns: Halifax (Lighthouse Lane) and Moncton (Magnetic Hill Road), with four families each.
