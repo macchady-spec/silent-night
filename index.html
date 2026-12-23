@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Silent Night">
 <title>Silent Night — prototype</title>
 <script type="importmap">
 { "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
@@ -154,6 +158,9 @@
   .paper .photo.green { background: radial-gradient(ellipse at 40% 50%, #3a6a2a 0 14%, #2a2a2a 15% 30%, #555 70%); }
 
   /* ---------- touch controls ---------- */
+  html, body { touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+  html.touchon, html.touchon body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  button, .btn, .tb, .si, .gift, .sp, .bulb, .dial, .tt { touch-action: manipulation; }
   body.touch { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   body.touch #controls { display: none !important; }
   body.touch #listUI *, body.touch #howtoUI *, body.touch #screen *, body.touch #packUI, body.touch #packUI * { touch-action: pan-y; }

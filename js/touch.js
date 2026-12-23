@@ -166,13 +166,34 @@ export function initTouch() {
     }
   };
   const enable = () => {
-    if (on) return; on = true; document.body.classList.add('touch'); root.classList.remove('hidden');
-    let m = document.querySelector('meta[name=viewport]'); m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+    if (on) return; on = true; document.body.classList.add('touch'); document.documentElement.classList.add('touchon'); root.classList.remove('hidden');
+    let m = document.querySelector('meta[name=viewport]'); m.content = 'width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover';
     setInterval(() => { const s = state(); if (s !== last) { last = s; apply(s); } fitPack(); fitCards(); }, 150);
   };
   addEventListener('touchstart', enable, { passive: true, once: true });
   if (new URLSearchParams(location.search).has('touch') || matchMedia('(pointer: coarse)').matches) enable();
   // Stop double-tap zoom and pinch on the game itself.
-  document.addEventListener('gesturestart', (e) => e.preventDefault());
-  document.addEventListener('dblclick', (e) => { if (on) e.preventDefault(); });
+  // iPad Safari ignores user-scalable=no, so block every zoom gesture by hand.
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+  // two fingers = pinch: never let the page zoom (the game reads its own pointer events, so the stick + look still work)
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || (e.scale !== undefined && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+  // fast repeated taps = double-tap zoom: swallow the zoom but still press the button
+  let lastEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = e.timeStamp; if (now - lastEnd < 350 && e.changedTouches.length === 1 && !e.target.closest('input, textarea, select')) {
+      e.preventDefault(); const p = e.changedTouches[0], t = document.elementFromPoint(p.clientX, p.clientY) || e.target;
+      t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: p.clientX, clientY: p.clientY }));
+    }
+    lastEnd = now;
+  }, { passive: false });
+  // if a zoom ever sneaks through, snap straight back to normal size
+  const vv = window.visualViewport;
+  if (vv) vv.addEventListener('resize', () => {
+    if (vv.scale > 1.01) {
+      const m = document.querySelector('meta[name=viewport]'), c = m.content;
+      m.content = 'width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover';
+      setTimeout(() => { m.content = c + ' '; scrollTo(0, 0); }, 60);
+    }
+  });
 }
