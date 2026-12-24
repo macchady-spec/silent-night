@@ -6,7 +6,7 @@ const isTouch = () => document.body.classList.contains('touch');
 const K = (desk, touch) => isTouch() ? touch : desk;     // the control name for whatever the player is holding
 
 export class UI {
-  hideAll() { document.body.classList.remove('vs', 'race', 'fp', 'magic'); this._vs = ''; ['hud', 'chimneyUI', 'picker', 'belief', 'letterUI', 'screen', 'streetUI', 'howtoUI', 'listUI', 'packUI'].forEach(id => $(id).classList.add('hidden')); this.prompt(''); this.freeze(false); }
+  hideAll() { document.body.classList.remove('vs', 'race', 'fp', 'magic', 'aim'); this._vs = ''; ['hud', 'chimneyUI', 'picker', 'belief', 'letterUI', 'screen', 'streetUI', 'howtoUI', 'listUI', 'packUI'].forEach(id => $(id).classList.add('hidden')); this.prompt(''); this.freeze(false); }
   screen(html) { const s = $('screen'); s.innerHTML = html; s.classList.remove('hidden'); }
   hideScreen() { $('screen').className = 'hidden'; }
 
@@ -155,7 +155,7 @@ export class UI {
   brief(b, mode, cb) {
     const H = $('howtoUI'); H.classList.remove('hidden');
     H.innerHTML = `<div class="panel box brief"><div class="bsub">Tonight at</div><h2>The ${b.family}s</h2><div class="bsub">${b.layout}</div>
-      ${b.mission ? `<div class="bmission"><div class="btag">⭐ This house's mission</div><h3>${b.mission.title}</h3><p>${b.mission.text}</p></div>` : '<div class="bmission classic"><div class="btag">The classic visit</div><p>Everything Santa does in every house. Learn it here.</p></div>'}
+      ${b.missions.length ? b.missions.map((m, i) => `<div class="bmission ${i ? 'two' : ''}"><div class="btag">${mode === 'santa' ? '🕵️ Mission ' + (i + 1) : "⭐ This house's mission"}</div><h3>${m.title}</h3><p>${m.text}</p></div>`).join('') : '<div class="bmission classic"><div class="btag">The classic visit</div><p>Everything Santa does in every house. Learn it here.</p></div>'}
       ${b.jobs.length ? `<div class="bjobs"><b>Also here:</b><ul>${b.jobs.map(j => `<li>${j}</li>`).join('')}</ul></div>` : ''}
       <button class="btn ${mode === 'versus' ? 'versus' : mode}" id="howGo">${K("Let's go (E)", "Let's go")}</button></div>`;
     const close = () => { H.classList.add('hidden'); window.removeEventListener('keydown', k, true); cb(); };
@@ -215,12 +215,14 @@ export class UI {
 
   howto(isSanta, cb) {
     const H = $('howtoUI'), t = isTouch(); H.classList.remove('hidden');
-    H.innerHTML = `<div class="panel box"><h2>How not to get caught</h2>
+    H.innerHTML = `<div class="panel box"><h2>${isSanta ? 'Agent Claus: how to play' : 'How not to get caught'}</h2>
       <div class="hrow"><span class="ic">🎮</span><div><b>You see through ${isSanta ? 'Santa' : 'Krampus'}'s eyes.</b> ${t ? 'The left stick walks and turns (push it all the way to run). <b>Drag anywhere</b> on the screen to look around. Tap <b>ACT</b> to use things; hold it for cookies and traps.' : '<b>W/S</b> walk, <b>A/D</b> turn, <b>Shift</b> runs. <b>Click the game</b> to look with the mouse (then A/D step sideways; <b>Esc</b> lets go). <b>E</b> uses things; hold it for cookies and traps.'} The <b>map</b> in the corner shows everyone; ${t ? 'tap it' : 'press <b>C</b>'} for the whole-house view.</div></div>
       <div class="hrow"><span class="ic">👂</span><div><b>Noise wakes people.</b> Walk, don't run. Avoid the pale <b>creaky boards</b>.${isSanta ? '' : ' Your chains are LOUD until you wrap them in socks (laundry basket, kitchen).'} The <b>WAKING</b> bar shows how close someone is to getting up.</div></div>
       <div class="hrow"><span class="ic">🔦</span><div><b>Awake people see in a cone</b> of light on the floor. Walls and big furniture block it. The <b>SEEN</b> bar fills while they can see you.</div></div>
+      ${isSanta ? `<div class="hrow"><span class="ic">🕵️</span><div><b>You're Agent Claus.</b> Your spy belt (${t ? 'the cards at the bottom' : 'keys <b>1–6</b>'}): <b>🎯 Ornament Blaster</b> decorates trees and strings lights · <b>🪝 Grapple</b> zips you up to high gold hooks · <b>🥽 Goggles</b> see everyone and hidden things through walls · <b>🧝 Elves</b> run off and do jobs for you (3 at a time) · <b>✨ Sleepy Dust</b> · <b>🔔 Decoy</b>. Pick the Blaster or Grapple, aim, and ${t ? 'tap <b>🎯 FIRE</b>' : 'press <b>Space</b> or click'}.</div></div>
+      <div class="hrow"><span class="ic">✨</span><div><b>Caught by a grown-up?</b> Santa magic poofs you back to the fireplace and they think it was a dream (−20 🍬). Get caught <b>3 times</b> in one house and you're busted.</div></div>` : ''}
       <div class="hrow"><span class="ic">🫥</span><div><b>HIDE spots</b> have blue rings: wardrobes, the coat closet, the pantry, behind the couch or armchair, under the kitchen table. ${K('Press <b>E</b>', 'Tap <b>ACT</b>')} on one, peek out, and wait until they go back to bed.</div></div>
-      <div class="hrow"><span class="ic">🕵️</span><div><b>Spy gadgets</b> (one of each free per house, ${t ? 'tap the cards at the bottom' : 'keys <b>1 2 3</b>'}): <b>🎒 Camo Sack</b> turns you into a laundry bag while you stand still · <b>✨ Sleepy Dust</b> makes a purple circle where nobody can wake up · <b>🔔 Jingle Decoy</b> throws a jingling toy the way you're facing — anyone awake goes to check it.</div></div>
+      ${isSanta ? '' : `<div class="hrow"><span class="ic">🕵️</span><div><b>Spy gadgets</b> (one of each free per house, ${t ? 'tap the cards at the bottom' : 'keys <b>1 2 3</b>'}): <b>🎒 Camo Sack</b> turns you into a laundry bag while you stand still · <b>✨ Sleepy Dust</b> makes a purple circle where nobody can wake up · <b>🔔 Jingle Decoy</b> throws a jingling toy the way you're facing — anyone awake goes to check it.</div></div>`}
       <div class="hrow"><span class="ic">🔔</span><div><b>Kids set Santa traps</b>: jingle-bell tripwires across doorways (red string). Hold ${K('<b>E</b>', '<b>ACT</b>')} to disarm one. Squeaky toys are loud too. <b>Cats</b> meow if they see you. Every house hides a <b>golden candy cane</b>.</div></div>
       <div class="hrow"><span class="ic">🐕</span><div><b>Dogs can smell you</b> even when you're hidden. Toss a treat (${K('<b>T</b>', 'the 🦴 button')}) or use Dream Dust (${K('<b>F</b>', '💤 at the top')}).</div></div>
       <div class="hrow"><span class="ic">📜</span><div><b>The list</b> (${K('<b>L</b>', 'the 📜 button')}) says who's nice and who's naughty. ${isSanta ? 'Nice → present + treats. Naughty → coal.' : 'Only raid the NAUGHTY kids. Touch a nice kid\'s stuff and you pay for it.'} <b>Every house has its own mission</b> too.</div></div>

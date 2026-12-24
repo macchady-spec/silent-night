@@ -6,6 +6,7 @@ import { TEX, M, mesh, rand, present, candyCane, canvasTex, makeSanta, makeKramp
 import { GIFTS } from './night.js';
 import { LAYOUTS, kidCap } from './layouts.js';
 import { setupMission } from './missions.js';
+import { Spy } from './spy.js';
 
 const WH = 1.3, WF = 2.9, WT = 0.2;   // WH = cutaway wall height (map views), WF = full height (first person)
 let CUR = null;   // the house being played (rooms + doors for path-finding)
@@ -72,12 +73,14 @@ export class House {
     this.buildShell(); this.buildRooms(); this.buildLiving(); this.buildHall(); this.buildTraps(); this.buildGolden();
     this.buildPeople(); this.buildPets();
     if (this.vs) { this.pls = ['santa', 'krampus'].map(w => this.mkPlayer(w)); this.use(this.pls[0]); } else this.buildPlayer();
-    this.buildMarks(); this.setupInteractables(); this.mission = setupMission(this);
+    this.buildMarks(); this.setupInteractables(); this.mission = setupMission(this); this.nav = navPath;
+    if (!this.vs && this.isSanta) { this.spy = new Spy(this); this.sens *= 0.75; }     // Agent Claus: spy kit, elves, gentler grown-ups
+    this.missions = [this.mission, ...(this.spy ? this.spy.missions : [])].filter(Boolean);
     this.kidCheckT = rand(28, 40); this.parentTripT = rand(60, 80);
     this.camLook = new THREE.Vector3(0, 0, -0.5); this.camera.position.set(0, 11.5 + this.W * 0.75, 9 + this.W * 0.5);
     this.yaw = this.player.rotation.y; this.pitch = -0.12; this.buildMap();
     ctx.ui.houseHUD(this.isSanta, `The ${this.fam.family}s · ${this.layoutName}`); this.setView(this.vs ? 'house' : 'fp');
-    this.updateObjectives(); if (!this.vs) { this.buildGadgets(); ctx.ui.gadgets(this.kitView(), G.canes); } else ctx.ui.vsHouse(true);
+    this.updateObjectives(); if (!this.vs) { this.buildGadgets(); if (this.spy) this.spy.hud(); else ctx.ui.gadgets(this.kitView(), G.canes); } else ctx.ui.vsHouse(true);
     if (ctx.soot) this.makeNoise(ctx.soot * 18, this.HEARTH.x, this.HEARTH.z);
     const intro = [];
     if (this.traps.length) intro.push(`🔔 The kids set ${this.traps.length} Santa trap${this.traps.length > 1 ? 's' : ''}`);
@@ -552,7 +555,9 @@ export class House {
 
   // ---------------------------------------------------------------- missions
   missionDone(label, pts, msg) {
-    if (this.flags.mission) return; this.flags.mission = true; if (this.vs) this.flags.missionBy = this.who;
+    const f = this.flags; f.mdone = f.mdone || [];
+    if (f.mission || f.mdone.some(x => x[0] === label)) return;
+    f.mdone.push([label, pts]); f.mission = f.mdone.length >= this.missions.length; if (this.vs) f.missionBy = this.who;
     this.award(label, pts); this.ctx.sfx.good(); this.ctx.ui.flash('#ffe8a0');
     this.ctx.ui.toast(`⭐ ${msg}${this.vs ? ` (+${pts} ${this.isSanta ? 'Santa' : 'Krampus'})` : ` (+${pts})`}`, 3.4); this.updateObjectives();
   }
@@ -562,15 +567,15 @@ export class House {
     else if (this.isSanta) {
       if (T.has('letters')) jobs.push('📜 Read the letters on the kids\' desks');
       if (T.has('gifts') && nice.length) jobs.push(`🎁 The right present for ${nice.map(k => k.name).join(' & ')}`);
-      if (T.has('stockings')) jobs.push('🧦 Fill the stockings — treats for nice, coal for naughty');
+      if (T.has('stockings')) jobs.push(this.spy ? '🧦 Stockings: send the 🧝 elves (they know the list), or fill them yourself' : '🧦 Fill the stockings — treats for nice, coal for naughty');
       if (T.has('cookies')) jobs.push('🍪 Cookies & milk');
     } else {
       if (T.has('gifts') && bad.length) jobs.push(`💰 Raid ${bad.map(k => k.name).join(' & ')}'s presents`);
       if (T.has('stockings') && bad.length) jobs.push('⚫ Coal in the naughty stockings');
       if (T.has('cookies')) jobs.push('🍪 Snatch the cookies');
-      if (!bad.length) jobs.push(`<small>Nobody naughty lives here. Leave them alone${this.mission ? ' — but there\'s still a job to do' : ''}.</small>`);
+      if (!bad.length) jobs.push(`<small>Nobody naughty lives here. Leave them alone${this.missions.length ? ' — but there\'s still a job to do' : ''}.</small>`);
     }
-    return { family: this.fam.family, layout: this.layoutName, jobs, mission: this.mission && { title: this.mission.title, text: this.mission.brief } };
+    return { family: this.fam.family, layout: this.layoutName, jobs, missions: this.missions.map(m => ({ title: m.title, text: m.brief })) };
   }
 
   // ---------------------------------------------------------------- actions
@@ -596,7 +601,16 @@ export class House {
   }
   stockingAct(s) {
     const f = this.flags, k = s.userData.kid, ui = this.ctx.ui, sfx = this.ctx.sfx;
-    const apply = (coal) => {
+    const apply = (coal) => this.fillStocking(s, coal);
+    if (!this.isSanta) { const pk = this.packOf(); if (pk) { if (pk.coal <= 0) { sfx.bad(); return ui.toast('Out of coal! You should have packed more.', 2.2); } pk.coal--; } return apply(true); }
+    this.paused = true;
+    ui.picker({ title: `${k.name}'s stocking`, hint: 'Nice list → treats. Naughty list → coal. (Press <b>L</b> any time to check the list.)', opts: [
+      { col: '#c01020', label: 'Treats & a candy cane', sub: 'for the nice list', coal: false }, { col: '#1a1a1a', label: 'A lump of coal', sub: 'for the naughty list', coal: true }] }, this.bind((o) => { this.paused = false; apply(o.coal); }));
+  }
+  fillStocking(s, coal, elf = false) {
+    const f = this.flags, k = s.userData.kid, ui = this.ctx.ui, sfx = this.ctx.sfx;
+    if (f.stock[k.name]) return;
+    {
       f.stock[k.name] = coal ? 'coal' : 'treats';
       const right = this.isSanta ? (coal ? !k.nice : k.nice) : !k.nice;
       if (right) { f.listRight++; sfx.good(); this.award(`${k.name}'s stocking`, 15); } else { f.listWrong++; sfx.bad(); this.ctx.G.canes = Math.max(0, this.ctx.G.canes - 20); this.award(`Wrong stocking (${k.name})`, -20); }
@@ -605,12 +619,8 @@ export class House {
       const msg = this.isSanta
         ? (right ? (coal ? `Coal for ${k.name}. The list doesn't lie.` : `${k.name}'s stocking: stuffed!`) : (coal ? `Coal for ${k.name}?! ${k.name} was NICE. (−20)` : `Treats for ${k.name}… who is on the NAUGHTY list. (−20)`))
         : (right ? `Heh. ${k.name} gets coal.` : `${k.name} was NICE! Santa is going to hear about this. (−20)`);
-      ui.toast(msg, 2.2); this.updateObjectives();
-    };
-    if (!this.isSanta) { const pk = this.packOf(); if (pk) { if (pk.coal <= 0) { sfx.bad(); return ui.toast('Out of coal! You should have packed more.', 2.2); } pk.coal--; } return apply(true); }
-    this.paused = true;
-    ui.picker({ title: `${k.name}'s stocking`, hint: 'Nice list → treats. Naughty list → coal. (Press <b>L</b> any time to check the list.)', opts: [
-      { col: '#c01020', label: 'Treats & a candy cane', sub: 'for the nice list', coal: false }, { col: '#1a1a1a', label: 'A lump of coal', sub: 'for the naughty list', coal: true }] }, this.bind((o) => { this.paused = false; apply(o.coal); }));
+      ui.toast(elf ? `🧝 ${coal ? `Coal for ${k.name} — the elf checked the list.` : `The elf stuffed ${k.name}'s stocking!`}` : msg, 2.2); this.updateObjectives();
+    }
   }
   stealPicker() {
     const f = this.flags, ui = this.ctx.ui, sfx = this.ctx.sfx;
@@ -682,13 +692,13 @@ export class House {
       add(`Naughty kids raided ×${got}`, got * 35); add(`Coal matched the list ×${coal}`, coal * 15);
       add(`Nice kids wronged ×${f.listWrong}`, -f.listWrong * 25); add('Cookies snatched', f.cookies ? 30 : 0);
     }
-    add(`⭐ ${this.mission ? this.mission.title : 'Mission'}`, f.mission ? 60 : 0);
+    (f.mdone || []).forEach(([l, p]) => add(`⭐ ${l}`, p));
     add('Golden candy cane', f.golden ? 25 : 0); add(`Santa traps disarmed ×${f.disarmed}`, f.disarmed * 10);
     add('Ghost bonus (nobody woke up)', !f.woke && !f.seen ? 40 : 0);
     add('Speed bonus', Math.max(0, Math.round((180 - this.time) * 0.4)));
     const T = this.tasks, ok = (task, cond) => !T.has(task) || cond;
     const complete = (this.isSanta ? ok('gifts', nice.every(k => f.gifts[k.name])) && ok('stockings', this.kids.every(k => f.stock[k.name]))
-      : ok('gifts', naughty.every(k => f.stolen[k.name])) && ok('stockings', naughty.every(k => f.stock[k.name]))) && ok('cookies', !!f.cookies) && (!this.mission || !!f.mission);
+      : ok('gifts', naughty.every(k => f.stolen[k.name])) && ok('stockings', naughty.every(k => f.stock[k.name]))) && ok('cookies', !!f.cookies) && (!this.missions.length || !!f.mission);
     const stars = Math.max(1, Math.min(3, 1 + (complete ? 1 : 0) + (!f.woke && !f.seen && f.listWrong === 0 ? 1 : 0)));
     this.ctx.sfx.freeze(); this.ctx.sfx.bells(); this.ctx.ui.prompt(''); if (this.mini) this.mini.close();
     this.startExit();
@@ -697,7 +707,7 @@ export class House {
   // up the chimney by magic: time slows, sparkles swirl, and you spin up the flue
   startExit() {
     this.exitAnim = 0; const K = !this.isSanta;
-    document.body.classList.remove('fp'); document.body.classList.add('magic'); document.body.classList.toggle('krampus', K);
+    document.body.classList.remove('fp', 'aim'); document.body.classList.add('magic'); document.body.classList.toggle('krampus', K);
     this.player.visible = true; this.marker.visible = false; if (this.hidden) this.unhide(); this.player.visible = true;
     const N = 260, geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
     this.exitParts = Array.from({ length: N }, () => ({ a: Math.random() * 6.28, r: 0.3 + Math.random() * 0.9, y: Math.random() * 3, s: 0.5 + Math.random() * 1.5 }));
@@ -722,9 +732,23 @@ export class House {
   }
   busted(n) {
     if (this.vs) return this.knockOut('busted', n);
-    if (this.finished) return; this.finished = true; this.ctx.sfx.bad(); this.ctx.ui.flash('#ffffff');
+    if (this.finished) return;
+    if (this.spy && (this.caught = (this.caught || 0) + 1) < 3) return this.poofAway(n); this.finished = true; this.ctx.sfx.bad(); this.ctx.ui.flash('#ffffff');
     this.ctx.ui.prompt('');
     setTimeout(() => this.ctx.onBusted({ by: n.name, family: this.fam.family }), 700);
+  }
+
+  // Santa magic: a grown-up sees you, poof, you're back at the fireplace and they think it was a dream
+  poofAway(n) {
+    const ui = this.ctx.ui, P = this.player.position, F = this.living.FP;
+    if (this.hidden) this.unhide(); if (this.camo > 0) this.endCamo(); if (this.mini) this.mini.close();
+    this.spy.burst(new THREE.Vector3(P.x, 1, P.z), 0xffe0a0, 40);
+    P.set(this.HEARTH.x + F.nx * 0.6, 0, this.HEARTH.z + F.nz * 0.6); this.yaw = F.ry; this.pitch = -0.12; this.player.rotation.y = F.ry;
+    this.spy.burst(new THREE.Vector3(P.x, 1, P.z), 0xffe0a0, 40); ui.flash('#fff4d0'); this.ctx.sfx.freeze(); this.ctx.sfx.bells();
+    this.ctx.G.canes = Math.max(0, this.ctx.G.canes - 20); this.flags.seen = true;
+    for (const p of this.npcs) { p.alert = false; p.sight = 0; p.wake = 0; if (p.state !== 'sleep' && p.state !== 'happy') { p.speed = p.kind === 'kid' ? 1.2 : 1.0; p.path = navPath(p.root.position, p.bed.stand); p.state = 'dream'; this.setIcon(p, 'yawn…', '#d8b0ff'); } }
+    if (this.dog) this.dustDog(); if (this.cat) { this.cat.sight = 0; this.cat.state = 'nap'; this.cat.t = 30; }
+    ui.toast(`✨ POOF! Santa magic! ${n.name} rubs their eyes: "…must have been a dream." <small>(−20 🍬 · ${3 - this.caught === 1 ? 'one more and' : 'two more and'} you're busted)</small>`, 3.6);
   }
 
   // ---------------------------------------------------------------- input
@@ -745,6 +769,7 @@ export class House {
       this.setView(next); ui.toast({ fp: 'View: first person', house: 'View: whole house', close: 'View: close-up' }[next], 1); return;
     }
     if (this.hidden) { if (['KeyE', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) this.unhide(); return; }
+    if (this.spy && this.spy.key(code)) return;
     if (code === 'KeyE' && this.near && !this.near.hold) this.near.act();
     if (code === 'Digit1' || code === 'Numpad1') return this.useGadget('camo');
     if (code === 'Digit2' || code === 'Numpad2') return this.useGadget('dust');
@@ -857,8 +882,9 @@ export class House {
       this.decoys.push({ x, z, t: 7, fly: 0, from: P.clone(), g: toy, lured: false });
       sfx.whoosh(); ui.toast('🔔 JINGLE DECOY thrown! Anyone awake will go check it out — slip away the other way.', 2.6);
     }
-    if (!this.vs) this.ctx.ui.gadgets(this.kitView(), this.ctx.G.canes);
+    if (this.spy) this.spy.draw(true); else if (!this.vs) this.ctx.ui.gadgets(this.kitView(), this.ctx.G.canes);
   }
+  fire() { this.spy?.fire(); }
   dustNPC(p) {
     if (!['stir', 'walk', 'look'].includes(p.state)) return false;
     if (p.state === 'stir') { this.layDown(p); p.wake = 0; return true; }
@@ -934,7 +960,8 @@ export class House {
     this.updateGadgets(dt, frozen);
     this.updateInteract(dt, keys);
     }
-    this.mission?.update?.(dt);
+    for (const m of this.missions) m.update?.(dt);
+    this.spy?.update(dt);
     if (!frozen) {
       this.schedule(dt);
       for (const n of this.npcs) { this.updateNPC(n, dt); if (this.finished || this.belief) break; }
@@ -955,7 +982,7 @@ export class House {
     else if (this.dog && ['run', 'bark', 'sniff'].includes(this.dog.state)) alarm = `${this.dog.name.toUpperCase()} IS BARKING — TREAT (T)`;
     else if (this.cat && this.cat.state === 'meow') alarm = `${this.cat.name.toUpperCase()} IS MEOWING AT YOU`;
     if (this.vs) { this.save(this.cur); this.pls.forEach(p => { p.kv = this.kitView(p.kit, p.who); }); ui.vsBar(this.pls); }
-    ui.updateHouse({ camo: this.vs ? 0 : this.camo, kit: this.vs ? null : this.kitView(), canes: this.ctx.G.canes, clock: this.ctx.G.night.clock, noise: this.vs ? Math.max(...this.pls.map(p => p.noise)) : this.noise, wake, sight, alarm, freeze: this.freezeT, treats: this.treats, hidden: !this.vs && this.hidden && this.hidden.name, dog: this.dog });
+    ui.updateHouse({ camo: this.vs ? 0 : this.camo, kit: this.vs || this.spy ? null : this.kitView(), canes: this.ctx.G.canes, clock: this.ctx.G.night.clock, noise: this.vs ? Math.max(...this.pls.map(p => p.noise)) : this.noise, wake, sight, alarm, freeze: this.freezeT, treats: this.treats, hidden: !this.vs && this.hidden && this.hidden.name, dog: this.dog });
   }
 
   schedule(dt) {
@@ -990,7 +1017,7 @@ export class House {
         if (n.stirT <= 0) { this.getUp(n); n.path = navPath(n.root.position, n.goal); n.state = 'walk'; this.setIcon(n, n.alert ? '!' : '?', n.alert ? '#ff8060' : '#ffe080'); } break;
       case 'walk': if (this.follow(n, dt)) { n.state = 'look'; n.lookT = n.alert ? 7 : n.why === 'trip' ? 3 : 4.5; n.lookBase = n.root.rotation.y; } break;
       case 'look': n.lookT -= dt; n.root.rotation.y = n.lookBase + Math.sin(this.t * 1.4) * 1.1; if (n.lookT <= 0) { n.path = navPath(n.root.position, n.bed.stand); n.state = 'return'; this.setIcon(n, '…', '#cccccc'); } break;
-      case 'return': case 'happy': case 'flee':
+      case 'return': case 'happy': case 'flee': case 'dream':
         if (this.follow(n, dt)) { const st = n.state; this.layDown(n); n.wake = 30; n.alert = false; n.speed = n.kind === 'kid' ? 1.5 : 1.25; if (st === 'happy') this.setIcon(n, '♥', '#ff9ab0'); }
         break;
     }
@@ -1000,7 +1027,7 @@ export class House {
     if (looking) {
       this.drawCone(n);
       const d = this.seeAny(n);
-      if (d) { n.sight += (50 + (n.range - d) * 16) * dt; this.flags.seen = true; } else n.sight = Math.max(0, n.sight - 30 * dt);
+      if (d) { n.sight += (50 + (n.range - d) * 16) * dt * (this.spy ? 0.7 : 1); this.flags.seen = true; } else n.sight = Math.max(0, n.sight - 30 * dt);
       if (n.sight >= 100) this.spotted(n);
     } else n.sight = Math.max(0, n.sight - 30 * dt);
   }
@@ -1131,6 +1158,7 @@ export class House {
     C.updateProjectionMatrix();
     const P = this.player.position; this.mapArrow.position.set(P.x, 0, P.z); this.mapArrow.rotation.y = this.yaw; this.mapArrow.visible = true;
     this.hideMarks.forEach(m => { m._v = m.lab.visible; m.lab.visible = false; });
+    if (this.spy) { for (const id in this.spy.vm) this.spy.vm[id].visible = false; this.spy.rope.visible = false; }
     const prev = renderer.getClearColor(new THREE.Color()), pa = renderer.getClearAlpha(), au = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
     renderer.setScissorTest(true); renderer.setScissor(r.left, innerHeight - r.bottom, r.width, r.height); renderer.setViewport(r.left, innerHeight - r.bottom, r.width, r.height);
@@ -1140,12 +1168,13 @@ export class House {
   }
 
   updateCamera(dt) {
+    if (this.spy?.camHook(dt)) return;
     if (this.camMode === 'fp' && this.exitAnim === undefined) {
       const P = this.player.position, h = this.hidden, moving = !h && this.player.userData.rig.legs[0].rotation.x !== 0;
       const eye = h ? (h.pose === 'crouch' ? 0.78 : 1.45) : 1.66, bob = moving ? Math.sin((this.walkT || 0) * 2) * 0.035 : 0;
       this.camera.position.set(P.x, eye + bob, P.z);
       this.camera.rotation.set(this.pitch, this.yaw + Math.PI, this.stunT > 0 ? Math.sin(this.t * 40) * 0.05 : 0, 'YXZ');
-      if (this.peekEl) this.peekEl.className = h ? h.pose : this.camo > 0 ? 'camo' : '';
+      if (this.peekEl) this.peekEl.className = h ? h.pose : this.camo > 0 ? 'camo' : this.spy?.xrayT > 0 ? 'xray' : '';
       return;
     }
     if (this.peekEl && this.peekEl.className) this.peekEl.className = '';
@@ -1166,6 +1195,7 @@ export class House {
   movePlayer(dt, keys) {
     const ui = this.ctx.ui, sfx = this.ctx.sfx;
     if (this.stunT > 0) { this.stunT -= dt; return; }
+    if (this.spy?.busy) { this.player.userData.rig.legs.forEach(l => l.rotation.x = 0); return; }
     if (this.hidden) { this.noise = Math.max(0, this.noise - 40 * dt); return; }
     if (this.mini && this.mini.owner === this.cur) { this.player.userData.rig.legs.forEach(l => l.rotation.x = 0); return; }
     let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -1221,7 +1251,7 @@ export class House {
 
   updateInteract(dt, keys) {
     const P = this.player.position; let best = null, bd = 1e9;
-    if (this.mini && this.mini.owner === this.cur) { this.near = null; this._prompt(''); return; }
+    if ((this.mini && this.mini.owner === this.cur) || this.spy?.busy) { this.near = null; this._prompt(''); return; }
     if (this.hidden) { this.near = null; this._prompt(`Hidden ${this.hidden.name} — press <b>${this.keyAct}</b> or move to come out`); return; }
     for (const it of this.inter) {
       if (this.vs && it.who && it.who !== this.who) continue;
@@ -1240,7 +1270,7 @@ export class House {
 
   updateObjectives() {
     const f = this.flags, nice = this.kids.filter(k => k.nice), naughty = this.kids.filter(k => !k.nice), list = [];
-    const ml = this.mission ? this.mission.lines().map(([d, t]) => [d || f.mission, `⭐ ${t}`]) : [];
+    const ml = this.missions.flatMap(m => m.lines()).map(([d, t]) => [d || (this.vs && f.mission), `⭐ ${t}`]);
     if (this.vs) {
       if (ml.length) list.push(...ml.map(([d, t], i) => [d, i === 0 ? `${t} <small>+60 to whoever finishes it${f.missionBy ? ` · ${f.missionBy === 'santa' ? '🎅' : '👹'} did!` : ''}</small>` : t]));
       list.push([nice.every(k => f.gifts[k.name]), `🎅 Presents for nice kids (${nice.filter(k => f.gifts[k.name]).length}/${nice.length}) <small>+40 each</small>`]);

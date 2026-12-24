@@ -221,6 +221,7 @@ const overlayOpen = () => ['picker', 'letterUI', 'howtoUI', 'listUI', 'screen', 
 window.__look = (dx, dy) => level?.look?.(dx, dy);
 renderer.domElement.addEventListener('click', () => { if (level?.wantsPointer?.() && !document.body.classList.contains('touch') && !overlayOpen()) renderer.domElement.requestPointerLock?.(); });
 addEventListener('mousemove', (e) => { if (document.pointerLockElement === renderer.domElement) level?.look?.(e.movementX, e.movementY); });
+renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 0 && document.pointerLockElement === renderer.domElement && !overlayOpen()) level?.fire?.(); });
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());

@@ -33,12 +33,12 @@ function glint(h, x, z, color = 0xfff0c0, y = 0.12) {
   s.position.set(x, y, z); s.scale.setScalar(0.5); h.scene.add(s); return s;
 }
 function treeSpot(h) { const F = h.living.FP; return h.fam.dog ? F.P(-2.2, 1.0) : F.P(2.3, 1.35); }
-function placeTree(h, lit) {
+export function placeTree(h, lit) {
   const T = makeTree(lit), p = treeSpot(h); T.g.position.set(p.x, 0, p.z); h.scene.add(T.g);
   h.addCol(p.x - 0.32, p.x + 0.32, p.z - 0.32, p.z + 0.32, { cover: true }); return { T, p };
 }
 // free floor spots spread around the house (not the golden cane's spot)
-function spots(h, n, avoid = []) {
+export function spots(h, n, avoid = []) {
   const pool = h.goldSpots.filter(s => !h.golden || Math.hypot(s.x - h.golden.x, s.z - h.golden.z) > 0.5).filter(s => !avoid.some(a => Math.hypot(a.x - s.x, a.z - s.z) < 1.5));
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   while (pool.length < n) pool.push({ x: rand(-h.W + 1.5, h.W - 1.5), z: rand(-0.6, 0.6) });

@@ -76,6 +76,7 @@ class Pad {
     if (kind === 'house') {
       add('<b>ACT</b><small>hold</small>', k.act, { cls: 'big' });
       add('<b>RUN</b>', k.run, { cls: 'mid' });
+      if (opts.spy) add('<b>🎯</b><small>fire</small>', 'Space', { hold: false, cls: 'mid fire' });
       if (opts.vs) { add('🎒', k.g1, { hold: false }); add('✨', k.g2, { hold: false }); add('🔔', k.g3, { hold: false }); }
       add(opts.santa ? '🦴' : '🌭', k.treat, { hold: false });
     } else if (kind === 'flight') {
@@ -115,7 +116,7 @@ export function initTouch() {
   // Tapping a gadget card on the HUD uses it.
   document.getElementById('gadgets').addEventListener('pointerdown', (e) => {
     const c = e.target.closest('.gd'); if (!c || !on) return;
-    e.preventDefault(); tap(['Digit1', 'Digit2', 'Digit3'][[...c.parentNode.children].indexOf(c)]);
+    e.preventDefault(); tap('Digit' + ([...c.parentNode.children].indexOf(c) + 1));
   });
 
   const state = () => {
@@ -126,7 +127,7 @@ export function initTouch() {
     const n = L.constructor.name, vs = !!L.vs;
     if (n === 'Pack') return vs ? 'packvs' : 'pack';
     if (n === 'Chimney') return 'chimney';
-    if (n === 'House') return 'house' + (vs ? ':vs' : '') + (G.mode === 'krampus' ? ':k' : '') + (L.camMode === 'fp' ? ':fp' : '');
+    if (n === 'House') return 'house' + (vs ? ':vs' : '') + (G.mode === 'krampus' ? ':k' : '') + (L.camMode === 'fp' ? ':fp' : '') + (L.spy ? ':spy' : '');
     if (n === 'Flight') return 'flight' + (vs ? ':vs' : '');
     if (n === 'Street') return 'street';
     return 'none';
@@ -135,7 +136,7 @@ export function initTouch() {
     const [kind, ...f] = s.split(':'), vs = f.includes('vs') || kind === 'packvs';
     root.className = `k-${kind}${vs ? ' vs' : ''}`;
     document.body.dataset.touch = kind;
-    p1.build(kind, { vs, santa: !f.includes('k') }); p2.build(kind, { vs, santa: false });
+    p1.build(kind, { vs, santa: !f.includes('k'), spy: f.includes('spy') }); p2.build(kind, { vs, santa: false });
     p2.root.style.display = vs && ['house', 'flight', 'packvs'].includes(kind) ? '' : 'none';
     p1.root.style.display = ['house', 'flight', 'pack', 'packvs', 'street'].includes(kind) ? '' : 'none';
     extra.innerHTML = '';
